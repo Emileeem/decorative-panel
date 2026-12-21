@@ -1,0 +1,55 @@
+<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>Validação de impressão</title></head><body><p>Ferramenta de testes, disponível apenas no servidor de desenvolvimento.</p><script type="module">
+import { generatePdf } from '../src/services/pdf.js'
+import { paginate } from '../src/utils/pagination.js'
+import { DEFAULT_PRINT, DEFAULT_TRANSFORM } from '../src/constants/settings.js'
+import { importFile } from '../src/services/images.js'
+import * as pdfjs from 'pdfjs-dist'
+import { jpegOrientation } from '../src/utils/jpegOrientation.js'
+
+window.testPdfPixels = async (options = {}) => {
+  const canvas = document.createElement('canvas'); canvas.width = 600; canvas.height = 400
+  const ctx = canvas.getContext('2d')
+  const colors = ['#e62828', '#27be37', '#2855e4', '#efc627']
+  for (let i = 0; i < 4; i++) { ctx.fillStyle = colors[i]; ctx.fillRect(i % 2 * 300, Math.floor(i / 2) * 200, 300, 200) }
+  const kind = options.jpeg ? 'image/jpeg' : 'image/png'
+  let bytes = new Uint8Array(await (await new Promise((r) => canvas.toBlob(r, kind))).arrayBuffer())
+  if (options.exif) {
+    const segment = new Uint8Array([0xff,0xe1,0,34,69,120,105,102,0,0,73,73,42,0,8,0,0,0,1,0,18,1,3,0,1,0,0,0,options.exif,0,0,0,0,0,0,0])
+    const joined = new Uint8Array(bytes.length + segment.length)
+    joined.set(bytes.slice(0,2)); joined.set(segment,2); joined.set(bytes.slice(2),2+segment.length); bytes=joined
+  }
+  const source = await importFile(new File([bytes], options.jpeg ? 'test.jpg' : 'test.png', { type: kind }))
+  const panel = { shape: options.shape || 'rectangle', width: 500, height: 350, background: '#ffffff' }
+  if (panel.shape === 'circle') panel.height = 500
+  const settings = { ...DEFAULT_PRINT, outline: false, numbers: false, cropMarks: false }
+  const transform = { ...DEFAULT_TRANSFORM, fit: 'contain', ...options.transform }
+  const layout = paginate(panel, settings)
+  const pdfBytes = await generatePdf({ source, panel, transform, settings, layout })
+  const pdf = await pdfjs.getDocument({ data: pdfBytes }).promise
+  const placement = (await import('../src/utils/transform.js')).imagePlacement(source, panel, transform)
+  let errors = 0, samples = 0, largestError = 0
+  const reference = document.createElement('canvas'); reference.width=layout.paperWidth; reference.height=layout.paperHeight
+  const rc = reference.getContext('2d', { willReadFrequently: true })
+  const { traceShape } = await import('../src/utils/geometry.js')
+  for (const tile of layout.tiles) {
+    rc.setTransform(1,0,0,1,0,0); rc.fillStyle='white'; rc.fillRect(0,0,reference.width,reference.height)
+    rc.save(); rc.beginPath(); rc.rect(settings.margin, settings.margin, layout.width, layout.height); rc.clip()
+    rc.translate(settings.margin-tile.x,settings.margin-tile.y); traceShape(rc,panel); rc.clip()
+    rc.fillStyle=panel.background; rc.fillRect(0,0,panel.width,panel.height)
+    rc.transform(placement.a,placement.b,placement.c,placement.d,placement.x,placement.y)
+    rc.drawImage(source.image,-source.width/2,-source.height/2,source.width,source.height); rc.restore()
+    const p = await pdf.getPage(tile.number), viewport=p.getViewport({scale:25.4/72})
+    const rendered=document.createElement('canvas'); rendered.width=Math.round(viewport.width); rendered.height=Math.round(viewport.height)
+    const pc=rendered.getContext('2d', {willReadFrequently:true}); await p.render({canvasContext:pc,viewport}).promise
+    for(let y=15;y<rendered.height-15;y+=17)for(let x=15;x<rendered.width-15;x+=17){
+      const a=rc.getImageData(x,y,1,1).data,b=pc.getImageData(x,y,1,1).data
+      const error=Math.max(...[0,1,2].map(i=>Math.abs(a[i]-b[i])))
+      largestError=Math.max(largestError,error);samples++;if(error>35)errors++
+    }
+    p.cleanup(); rendered.width=0; rendered.height=0
+  }
+  source.dispose();await pdf.destroy()
+  return { errors, samples, largestError, exif: jpegOrientation(bytes) }
+}
+window.harnessReady = true
+</script></body></html>
