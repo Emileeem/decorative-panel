@@ -28,7 +28,7 @@ test('sem sobreposição, folhas adjacentes encostam sem espaço', () => {
   close(result.tiles[0].x + result.tiles[0].width, result.tiles[1].x)
   assert.equal(paginate(panel('rectangle', 400, 574), { ...DEFAULT_PRINT, overlap: 0, orientation: 'portrait' }).tiles.length, 4)
 })
-for (const [shape, width, height, expected] of [['circle', 500, 500, 6], ['circle', 800, 800, 14], ['square', 1000, 1000, 24], ['roman', 600, 1000, 16]]) {
+for (const [shape, width, height, expected] of [['circle', 500, 500, 6], ['circle', 800, 800, 15], ['square', 1000, 1000, 24], ['roman', 600, 1000, 16]]) {
   test(`${shape} ${width / 10} × ${height / 10} cm em A4: escala e cobertura`, () => {
     const p = panel(shape, width, height), result = paginate(p, DEFAULT_PRINT)
     assert.equal(result.tiles.length, expected)

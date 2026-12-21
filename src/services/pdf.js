@@ -3,12 +3,13 @@ import {
   concatTransformationMatrix, rectangle, clip, endPath, moveTo, lineTo,
   appendBezierCurve, closePath, setFillingRgbColor, fill, setStrokingRgbColor, setLineWidth, stroke,
 } from 'pdf-lib'
-import { shapePath, traceShape } from '../utils/geometry.js'
+import { shapePath, traceShape, tileContentBounds } from '../utils/geometry.js'
 import { imagePlacement, pdfImageMatrix } from '../utils/transform.js'
 import { mmToPt } from '../utils/units.js'
 import { SVG_EXPORT_DPI } from '../constants/settings.js'
 import { jpegOrientation, exifMatrix } from '../utils/jpegOrientation.js'
 import { rasterBytes, canvasBlob } from './raster.js'
+import { sheetAssemblyLabels } from '../utils/sheetLabels.js'
 
 const pathOperators = (panel) => shapePath(panel).map(([cmd, ...v]) => {
   if (cmd === 'M') return moveTo(...v)
@@ -49,14 +50,15 @@ async function embedSource(document, source) {
 async function drawSvgSheet(document, page, source, panel, transform, tile, settings, layout) {
   // A print-resolution tile is independent from both screen size and the preview canvas.
   const pixelsPerMm = SVG_EXPORT_DPI / 25.4
-  const width = Math.min(tile.width, panel.width - tile.x), height = Math.min(tile.height, panel.height - tile.y)
+  const bounds = tileContentBounds(panel, tile)
+  const width = bounds.width, height = bounds.height
   const canvasWidth = Math.ceil(width * pixelsPerMm), canvasHeight = Math.ceil(height * pixelsPerMm)
   if (canvasWidth * canvasHeight > 24_000_000) throw new Error('Papel personalizado muito grande para exportar SVG neste dispositivo. Use A3 ou menor.')
   const canvas = globalThis.document.createElement('canvas')
   canvas.width = canvasWidth; canvas.height = canvasHeight
   try {
     const ctx = canvas.getContext('2d')
-    ctx.setTransform(pixelsPerMm, 0, 0, pixelsPerMm, -tile.x * pixelsPerMm, -tile.y * pixelsPerMm)
+    ctx.setTransform(pixelsPerMm, 0, 0, pixelsPerMm, -bounds.x * pixelsPerMm, -bounds.y * pixelsPerMm)
     traceShape(ctx, panel); ctx.clip()
     const p = imagePlacement(source, panel, transform)
     ctx.transform(p.a, p.b, p.c, p.d, p.x, p.y)
@@ -64,7 +66,7 @@ async function drawSvgSheet(document, page, source, panel, transform, tile, sett
     const image = await document.embedPng(await (await canvasBlob(canvas)).arrayBuffer())
     const physicalWidth = canvas.width / pixelsPerMm, physicalHeight = canvas.height / pixelsPerMm
     page.pushOperators(pushGraphicsState(), rectangle(mmToPt(settings.margin), mmToPt(settings.margin), mmToPt(layout.width), mmToPt(layout.height)), clip(), endPath())
-    page.drawImage(image, { x: mmToPt(settings.margin), y: mmToPt(layout.paperHeight - settings.margin - physicalHeight), width: mmToPt(physicalWidth), height: mmToPt(physicalHeight) })
+    page.drawImage(image, { x: mmToPt(settings.margin + bounds.x - tile.x), y: mmToPt(layout.paperHeight - settings.margin - (bounds.y - tile.y) - physicalHeight), width: mmToPt(physicalWidth), height: mmToPt(physicalHeight) })
     page.pushOperators(popGraphicsState())
   } finally { canvas.width = 0; canvas.height = 0 }
 }
@@ -79,6 +81,16 @@ function sheetMarks(page, tile, layout, settings, font) {
       page.drawLine({ start: { x: (x + dx * gap) * k, y: y * k }, end: { x: (x + dx * (gap + length)) * k, y: y * k }, thickness: 0.3, color: rgb(0.4, 0.4, 0.4) })
       page.drawLine({ start: { x: x * k, y: (y + dy * gap) * k }, end: { x: x * k, y: (y + dy * (gap + length)) * k }, thickness: 0.3, color: rgb(0.4, 0.4, 0.4) })
     }
+  }
+  for (const label of sheetAssemblyLabels(tile, layout, settings)) {
+    const angle = label.rotation * Math.PI / 180
+    const size = label.fontSize * k, textWidth = font.widthOfTextAtSize(label.text, size)
+    const baseline = size * 0.35
+    page.drawText(label.text, {
+      x: label.x * k - Math.cos(angle) * textWidth / 2 - Math.sin(angle) * baseline,
+      y: (h - label.y) * k + Math.sin(angle) * textWidth / 2 - Math.cos(angle) * baseline,
+      size, font, rotate: degrees(-label.rotation), color: rgb(0.35, 0.32, 0.4),
+    })
   }
   if (settings.numbers && m >= 1) {
     const size = Math.min(7, m * k * 0.65)
@@ -97,8 +109,9 @@ function addGuide(document, panel, layout, font) {
   const scale = Math.min((pw - 2 * padding) / panel.width, (ph - header - footer - 2 * padding) / panel.height)
   const ox = (pw - panel.width * scale) / 2, oy = padding + footer
   for (const tile of layout.tiles) {
-    const tw = Math.min(tile.width, panel.width - tile.x), th = Math.min(tile.height, panel.height - tile.y)
-    const x = (ox + tile.x * scale) * k, y = (oy + (panel.height - tile.y - th) * scale) * k
+    const bounds = tileContentBounds(panel, tile)
+    const tw = bounds.width, th = bounds.height
+    const x = (ox + bounds.x * scale) * k, y = (oy + (panel.height - bounds.y - th) * scale) * k
     page.drawRectangle({ x, y, width: tw * scale * k, height: th * scale * k, borderColor: rgb(0.55, 0.45, 0.7), borderWidth: 0.5, color: rgb(0.97, 0.95, 1) })
     page.drawText(String(tile.number), { x: x + 1.5 * k, y: y + 1.5 * k, size: Math.max(2, Math.min(10, th * scale * k / 3)), font })
   }

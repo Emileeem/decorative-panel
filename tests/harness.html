@@ -18,10 +18,11 @@ window.testPdfPixels = async (options = {}) => {
     const joined = new Uint8Array(bytes.length + segment.length)
     joined.set(bytes.slice(0,2)); joined.set(segment,2); joined.set(bytes.slice(2),2+segment.length); bytes=joined
   }
-  const source = await importFile(new File([bytes], options.jpeg ? 'test.jpg' : 'test.png', { type: kind }))
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="400">${colors.map((color, i) => `<rect x="${i % 2 * 300}" y="${Math.floor(i / 2) * 200}" width="300" height="200" fill="${color}"/>`).join('')}</svg>`
+  const source = await importFile(options.svg ? new File([svg], 'test.svg', { type: 'image/svg+xml' }) : new File([bytes], options.jpeg ? 'test.jpg' : 'test.png', { type: kind }))
   const panel = { shape: options.shape || 'rectangle', width: 500, height: 350, background: '#ffffff' }
   if (panel.shape === 'circle') panel.height = 500
-  const settings = { ...DEFAULT_PRINT, outline: false, numbers: false, cropMarks: false }
+  const settings = { ...DEFAULT_PRINT, centerGrid: options.centerGrid !== false, outline: false, numbers: false, cropMarks: false }
   const transform = { ...DEFAULT_TRANSFORM, fit: 'contain', ...options.transform }
   const layout = paginate(panel, settings)
   const pdfBytes = await generatePdf({ source, panel, transform, settings, layout })
@@ -50,6 +51,18 @@ window.testPdfPixels = async (options = {}) => {
   }
   source.dispose();await pdf.destroy()
   return { errors, samples, largestError, exif: jpegOrientation(bytes) }
+}
+window.readPdfText = async (bytes) => {
+  const pdf = await pdfjs.getDocument({ data: new Uint8Array(bytes) }).promise
+  try {
+    const pages = []
+    for (let i = 1; i <= pdf.numPages; i++) {
+      const page = await pdf.getPage(i)
+      pages.push((await page.getTextContent()).items.map((item) => item.str))
+      page.cleanup()
+    }
+    return pages
+  } finally { await pdf.destroy() }
 }
 window.harnessReady = true
 </script></body></html>

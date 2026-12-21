@@ -14,14 +14,21 @@ function layout(panel, settings, orientation) {
   const columns = Math.max(1, Math.ceil((panel.width - overlap - 1e-9) / stepX))
   const rows = Math.max(1, Math.ceil((panel.height - overlap - 1e-9) / stepY))
   if (rows * columns > MAX_PAGES) throw new Error(`Esta configuração ultrapassa ${MAX_PAGES} folhas. Aumente o papel ou reduza o painel/sobreposição.`)
+  // Keep the minimum grid and translate only the sheet windows, never the artwork.
+  const coverageWidth = width + (columns - 1) * stepX
+  const coverageHeight = height + (rows - 1) * stepY
+  const centerGrid = settings.centerGrid !== false
+  const originX = centerGrid ? -Math.max(0, coverageWidth - panel.width) / 2 : 0
+  const originY = centerGrid ? -Math.max(0, coverageHeight - panel.height) / 2 : 0
   const tiles = []
   for (let row = 0; row < rows; row++) {
     for (let column = 0; column < columns; column++) {
-      const tile = { x: column * stepX, y: row * stepY, width, height, row, column }
+      const tile = { x: originX + column * stepX, y: originY + row * stepY, width, height, row, column }
       if (intersectsPanel(panel, tile)) tiles.push({ ...tile, number: tiles.length + 1 })
     }
   }
-  return { tiles, rows, columns, paperWidth, paperHeight, width, height, stepX, stepY, orientation }
+  return { tiles, rows, columns, paperWidth, paperHeight, width, height, stepX, stepY, orientation,
+    coverageWidth, coverageHeight, originX, originY, centerGrid }
 }
 export function paginate(panel, settings) {
   if (![panel.width, panel.height].every((v) => Number.isFinite(v) && v >= 10 && v <= 10000)) throw new Error('O painel deve medir entre 1 e 1.000 cm em cada lado.')

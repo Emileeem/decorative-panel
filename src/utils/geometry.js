@@ -26,6 +26,22 @@ export function traceShape(ctx, panel) {
 }
 export const svgPath = (panel) => shapePath(panel).map((command) => command.join(' ')).join(' ')
 
+export function tileContentBounds(panel, tile) {
+  const x = Math.max(0, tile.x), y = Math.max(0, tile.y)
+  return { x, y, width: Math.max(0, Math.min(panel.width, tile.x + tile.width) - x),
+    height: Math.max(0, Math.min(panel.height, tile.y + tile.height) - y) }
+}
+
+export function tileLabelPoint(panel, tile) {
+  const bounds = tileContentBounds(panel, tile)
+  const center = { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 }
+  if (intersectsPanel(panel, { ...center, width: 0.001, height: 0.001 })) return center
+  // For curved corners, choose a point in the retained slice rather than outside the mask.
+  const curveY = panel.shape === 'roman' ? Math.min(panel.width / 2, panel.height) : panel.height / 2
+  return { x: Math.max(bounds.x, Math.min(panel.width / 2, bounds.x + bounds.width)),
+    y: Math.max(bounds.y, Math.min(curveY, bounds.y + bounds.height)) }
+}
+
 export function intersectsPanel(panel, tile) {
   const left = Math.max(0, tile.x), top = Math.max(0, tile.y)
   const right = Math.min(panel.width, tile.x + tile.width)
