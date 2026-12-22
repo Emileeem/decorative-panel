@@ -20,6 +20,7 @@ test('marcações de corte e colagem aparecem na prévia e no PDF baixado', asyn
   const downloading = page.waitForEvent('download')
   await page.getByRole('button', { name: 'Baixar PDF', exact: true }).click()
   const bytes = await readFile(await (await downloading).path())
+  page.on('dialog', (dialog) => dialog.accept()) // Explicitly leave the unsaved session for the test harness.
   await page.goto('http://localhost:5173/tests/harness.html')
   await page.waitForFunction(() => window.harnessReady)
   const texts = await page.evaluate((bytes) => window.readPdfText(bytes), Array.from(bytes))

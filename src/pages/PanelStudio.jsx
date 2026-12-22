@@ -16,6 +16,8 @@ import EditorToolbar from '../components/EditorToolbar.jsx'
 import PrintPreview from '../components/PrintPreview.jsx'
 import PdfPageDialog from '../components/PdfPageDialog.jsx'
 import HelpDialog from '../components/HelpDialog.jsx'
+import PwaUpdateNotice from '../components/PwaUpdateNotice.jsx'
+import { usePwaUpdates } from '../hooks/usePwaUpdates.js'
 
 export default function PanelStudio() {
   const editor = useEditor(), artwork = useArtwork(editor.reset), pwa = usePwa()
@@ -26,7 +28,9 @@ export default function PanelStudio() {
   const result = useMemo(() => { try { return { layout: paginate(panel, print) } } catch (error) { return { error: error.message } } }, [panel, print])
   const { layout } = result
   const dpi = effectiveDpi(source, panel, transform), quality = dpiQuality(dpi)
-  const blocked = generating || artwork.busy
+  const session = useMemo(() => ({ source, pending: artwork.pending, importing: artwork.busy, generating, panel, print, transform }), [source, artwork.pending, artwork.busy, generating, panel, print, transform])
+  const update = usePwaUpdates(session)
+  const blocked = generating || artwork.busy || update.applying
   async function exportPdf() {
     if (!source || !layout) return
     setConfirm(false); setGenerating(true); setProgress(0); setExportError(''); setSuccess(false)
@@ -68,6 +72,7 @@ export default function PanelStudio() {
     </main>
     <PdfPageDialog key={artwork.pending?.name || 'no-pdf'} pending={artwork.pending} busy={artwork.busy} onSelect={artwork.selectPage} onCancel={artwork.cancelPdf} />
     <HelpDialog open={help} onClose={() => setHelp(false)} />
+    <PwaUpdateNotice update={update} />
     <Dialog open={confirm} onClose={() => setConfirm(false)} fullWidth maxWidth="xs"><DialogTitle>Vamos dar vida ao seu painel?</DialogTitle><DialogContent><p className="sheet-info">{layout?.tiles.length} folhas de arte{print.guide ? ' + 1 guia de montagem' : ''} · {panel.width / 10} × {panel.height / 10} cm</p><Alert severity="info">Ao imprimir o PDF, use <strong>tamanho real (100%)</strong> e desative o ajuste ao papel. Selecione {layout?.paperWidth} × {layout?.paperHeight} mm, em {layout?.orientation === 'portrait' ? 'retrato' : 'paisagem'}.</Alert>{source && dpi !== null && dpi < 100 && <Alert severity="warning" sx={{ mt: 2 }}>A resolução atual é {Math.round(dpi)} DPI. A impressão pode apresentar pixels visíveis.</Alert>}<p className="microcopy" style={{ marginTop: 16 }}>O PDF será criado neste dispositivo. Seu arquivo original será preservado.</p></DialogContent><DialogActions><Button onClick={() => setConfirm(false)}>Voltar</Button><Button variant="contained" onClick={exportPdf}>Baixar PDF</Button></DialogActions></Dialog>
   </>
 }

@@ -4,7 +4,7 @@ Aplicação local para criar, enquadrar e imprimir painéis decorativos em vári
 
 ## Executar
 
-Recomendado: **Node.js 24 LTS** (ou 22.18+), npm e um navegador moderno. As dependências existentes foram preservadas. Playwright foi adicionado apenas para testes de navegador.
+Recomendado: **Node.js 24 LTS** (ou 22.18+), npm e um navegador moderno. Playwright é usado nos testes de navegador. Os módulos Workbox já presentes no projeto foram declarados como dependências diretas para controlar a atualização segura da PWA.
 
 ```sh
 npm ci
@@ -30,6 +30,30 @@ O service worker é ativado apenas no build de produção. Aguarde a instalaçã
 6. Gere e baixe o PDF. O guia de montagem é opcional e acrescenta uma folha no papel selecionado.
 
 No Android, o botão “Instalar” aparece quando o navegador permitir. No iOS/iPadOS, use Safari → Compartilhar → Adicionar à Tela de Início. Não é necessário instalar para usar.
+
+## Atualização automática da PWA
+
+A versão de produção verifica atualizações ao abrir o aplicativo, ao voltar ao primeiro plano (`visibilitychange`, foco e `pageshow`), ao reconectar à internet e, como complemento, a cada cinco minutos enquanto estiver visível e online. Verificações simultâneas são agrupadas. O registro usa o mesmo `sw.js` e o mesmo escopo, com `updateViaCache: 'none'`, sem precisar reinstalar ou limpar o cache.
+
+1. **Download completo antes da troca:** o Service Worker usa `injectManifest` e precache do Workbox para baixar todos os arquivos necessários ao editor e ao modo offline. Confere também se o HTML recebido corresponde ao identificador do build. Um download incompleto ou HTML antigo temporariamente servido pela CDN impede a ativação; o aplicativo atual continua funcionando, inclusive offline. A revisão de HTML rejeitada é removida para permitir nova tentativa automática.
+2. **Sem painel em edição:** a nova versão é aplicada automaticamente após ficar pronta, com um recarregamento para carregar os arquivos da mesma versão.
+3. **Com trabalho não salvo:** aparece **“Uma nova versão do Painelê está disponível”**, com **“Atualizar agora”** e **“Depois”**. “Atualizar agora” abre uma confirmação explicando que o recarregamento descarta a sessão. “Continuar editando” cancela a troca. “Depois” mantém a versão atual e oculta o aviso até voltar ao aplicativo ou chegar uma versão diferente.
+4. **O que conta como edição:** uma imagem ou PDF importado, seleção de página pendente, importação/exportação em andamento e alterações de formato, medidas, impressão ou enquadramento. Baixar o PDF não salva um projeto editável: a sessão ainda exige confirmação antes de ser descartada. Durante importação/exportação, a atualização fica bloqueada.
+5. **Mais de uma janela:** antes de ativar, o worker consulta todas as janelas do Painelê no mesmo escopo. Todas precisam estar sem edição ou ter confirmado o descarte da edição atual. A interface é temporariamente bloqueada durante essa preparação. Uma janela em edição ou sem resposta, por exemplo suspensa pelo sistema, adia a troca e libera as demais para continuar trabalhando. Retome ou feche a outra janela para concluir. Um consentimento deixa de valer se o painel for modificado novamente.
+6. **Cache e recarregamento:** arquivos obsoletos são removidos somente na ativação segura. O precache mantém as revisões ainda em uso enquanto a atualização espera. O cliente recarrega ao receber o controlador da nova versão; há proteção em memória e no `sessionStorage` contra recarregamentos repetidos da mesma atualização. Somente o identificador da atualização é armazenado, nunca a imagem ou o painel.
+
+O aplicativo também pede confirmação nativa ao sair/recarregar manualmente uma sessão com trabalho não salvo, quando o navegador oferece esse recurso. A confirmação dentro do Painelê é usada antes de atualizações que descartam uma edição.
+
+### Limitações e compatibilidade da atualização
+
+- Usa Service Worker, Cache Storage, MessageChannel e eventos normais de ciclo de vida, sem depender de instalação Android, sincronização em segundo plano ou BroadcastChannel. Requer HTTPS ou localhost e um navegador moderno com essas APIs. A mesma implementação atende navegador desktop, Android e Safari/PWA do iOS.
+- O sistema pode suspender ou encerrar uma PWA fechada, especialmente no iOS. Não há execução garantida em segundo plano: a verificação ocorre quando ela volta a ficar ativa com internet. A propagação do GitHub Pages/CDN e a conexão podem adiar a disponibilidade de uma nova versão; o app tenta novamente nas próximas verificações.
+- Na migração da implementação anterior, o código de atualização só passa a valer depois que o dispositivo receber esta primeira versão. Uma PWA/janela antiga ainda aberta pode precisar ser fechada e reaberta normalmente para o worker anterior liberar a ativação. Conclua a edição/baixe o PDF antes de fechar uma versão antiga, pois ela ainda não contém a nova proteção. Não é necessário apagar dados, reinstalar ou mudar configurações do celular.
+- O aviso nativo `beforeunload` não é garantido em encerramentos pelo sistema e em todos os fluxos mobile. Não há persistência de projetos nesta versão: encerrar o processo pode perder a sessão, independentemente das atualizações.
+- O navegador/sistema pode remover armazenamento por falta de espaço ou políticas de privacidade. Offline depende do cache ter sido concluído e mantido pelo dispositivo. Uma atualização não remove esse cache antes de a nova versão estar pronta.
+- A troca entre builds e os fluxos offline são testados em Edge/Chromium. Instalação, suspensão/retomada e encerramento pelo sistema ainda precisam de validação em aparelhos Android/iOS reais; não foi realizado teste físico nesses dispositivos.
+
+Referências técnicas: [ciclo de vida do Workbox](https://developer.chrome.com/docs/workbox/service-worker-lifecycle/) e [Service Worker com injectManifest](https://vite-pwa-org.netlify.app/guide/inject-manifest).
 
 ## Precisão de impressão
 
@@ -83,9 +107,11 @@ Os testes de navegador usam Playwright com **Microsoft Edge instalado**, sem bai
 
 Os testes verificam importação, seleção de página de PDF, ferramentas, entrada decimal, download real, medidas do PDF, ausência de overflow em 320, 390, 768 e 1024 px, recarregamento e exportação offline. A comparação de pixels renderiza o PDF com PDF.js e confere o resultado com o enquadramento esperado, incluindo giros, espelhos e orientação EXIF.
 
+Os testes de atualização criam dois builds reais em uma pasta temporária e um servidor local com subpasta, simulando a publicação de uma versão seguinte. Cobrem atualização automática, adiamento, confirmação de descarte, várias janelas, aviso de recarregamento manual, limpeza de revisões antigas, reconexão, falha de precache e HTML antigo da CDN seguido de recuperação automática. Não acessam nem publicam no GitHub. A pasta temporária própria é removida ao terminar. Para executar somente esses testes: `npm run test:e2e -- tests/browser/pwaUpdates.spec.js`.
+
 Capturas e rastros ficam em `test-results/`, ignorado pelo Git.
 
-Verificação realizada: **32 testes de unidades/PDF e 10 testes de navegador aprovados**, ESLint e build de produção sem erros. Os testes de navegador verificam as prévias com a opção ligada/desligada, preservação do enquadramento, textos de corte/colagem no PDF baixado e comparação de pixels dos PDFs PNG/SVG com zoom e giro. Importação de PDF e recarregamento/geração offline também foram validados anteriormente com base `/decorative-panel/`, simulando o GitHub Pages.
+Verificação realizada: **44 testes de unidades/PDF/atualização e 17 testes de navegador aprovados**, ESLint e build de produção concluídos com sucesso. Os testes de navegador verificam as prévias com a opção ligada/desligada, preservação do enquadramento, textos de corte/colagem no PDF baixado, comparação de pixels dos PDFs PNG/SVG com zoom e giro e troca real entre duas versões da PWA. Atualização, recuperação de falhas e uso offline foram validados em subpasta, simulando os caminhos do GitHub Pages. Os testes foram executados em Edge/Chromium; validação física em Android/iOS permanece pendente.
 
 ### Validação física ainda necessária
 
@@ -99,14 +125,15 @@ Não foi usada uma impressora física. Antes da produção de uma decoração:
 
 ## Publicar no GitHub Pages
 
-Nada é publicado automaticamente. O workflow `.github/workflows/deploy.yml` aceita somente **acionamento manual** (`workflow_dispatch`). Não foram feitos commits nem pushes.
+O workflow `.github/workflows/deploy.yml` publica automaticamente a cada **push na branch `main`** e também aceita acionamento manual (`workflow_dispatch`). As etapas `npm ci`, testes, ESLint e build precisam passar antes da publicação; em caso de falha, a versão publicada anteriormente permanece disponível.
 
-Quando desejar publicar:
+Para ativar a publicação no repositório:
 
 1. Autorize/faça commit e push dos arquivos para o repositório do GitHub.
 2. Em Settings → Pages → Build and deployment, selecione **GitHub Actions**.
-3. Em Actions, abra “Publicar no GitHub Pages (manual)” e escolha “Run workflow”.
-4. O workflow instala com `npm ci`, executa testes, ESLint e build, e publica `dist/`.
+3. Envie as alterações para `main`; o fluxo “Publicar no GitHub Pages” inicia automaticamente. Os próximos pushes na `main` seguem o mesmo caminho.
+4. Para publicar manualmente, abra Actions → “Publicar no GitHub Pages” → “Run workflow”, selecionando a branch desejada.
+5. O workflow instala com `npm ci`, executa testes, ESLint e build, e publica `dist/`. A versão usa o SHA do commit para identificar o build; localmente, usa a data do build. Para testes reproduzíveis, `PAINELE_BUILD_ID` permite definir esse identificador.
 
 O workflow define `VITE_BASE_PATH=/<nome-do-repositório>/`. Para um repositório `usuario.github.io` ou domínio próprio, altere esse valor para `/`. O Vite aplica a base aos assets, ao worker do PDF.js, ao registro do service worker e ao manifest. Recursos auxiliares do PDF.js são emitidos localmente em `pdfjs/` e precacheados; não há dependências por CDN.
 
@@ -145,5 +172,5 @@ Para regenerar ícones: `node scripts/generate-icons.mjs`.
 - SVG independente, sem scripts, HTML embutido ou recursos/fontes externos. Textos SVG usam as fontes disponíveis no dispositivo; converta textos em curvas para uma aparência portátil.
 - PDFs protegidos por senha, corrompidos ou recursos não suportados devem ser exportados novamente em uma ferramenta apropriada. Campos e anotações precisam estar achatados antes da importação. O editor usa a aparência do conteúdo base, sem widgets interativos.
 - SVG rasterizado a 300 DPI, WEBP convertido em PNG e imagens originais muito grandes podem exigir bastante memória. Não existe aumento de resolução por IA.
-- Sem persistência de projetos nesta versão; a edição termina ao recarregar. Atualizações da PWA não forçam recarregamento durante uma edição.
+- Sem persistência de projetos nesta versão; a edição termina ao recarregar. Atualizações da PWA aguardam confirmação antes de descartar uma edição; sessões sem edição são atualizadas automaticamente.
 - Cores dependem do navegador, do PDF, do driver, da tinta e do papel. Não há gerenciamento de perfis de impressão profissional.

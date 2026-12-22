@@ -4,6 +4,8 @@ import { VitePWA } from 'vite-plugin-pwa'
 import { readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 
+const appVersion = process.env.PAINELE_BUILD_ID || process.env.GITHUB_SHA || new Date().toISOString()
+
 // Bundle PDF.js auxiliary resources locally, in development and production.
 function pdfResources() {
   const root = path.resolve('node_modules/pdfjs-dist')
@@ -32,7 +34,12 @@ function pdfResources() {
 }
 export default defineConfig({
   base: process.env.VITE_BASE_PATH || '/',
-  plugins: [react(), pdfResources(), VitePWA({
+  define: { __PAINELE_VERSION__: JSON.stringify(appVersion) },
+  plugins: [react(), pdfResources(), {
+    name: 'application-version',
+    transformIndexHtml: () => [{ tag: 'meta', attrs: { name: 'application-version', content: appVersion }, injectTo: 'head' }],
+  }, VitePWA({
+    strategies: 'injectManifest', srcDir: 'src', filename: 'sw.js', injectRegister: false,
     registerType: 'prompt',
     includeAssets: ['favicon.svg', 'icon-192.png', 'icon-512.png'],
     manifest: {
@@ -43,11 +50,9 @@ export default defineConfig({
       icons: [{ src: 'icon-192.png', sizes: '192x192', type: 'image/png' },
         { src: 'icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any maskable' }],
     },
-    workbox: {
+    injectManifest: {
       globPatterns: ['**/*.{js,mjs,css,html,svg,png,webmanifest,wasm,bcmap,pfb,ttf}'],
       maximumFileSizeToCacheInBytes: 12 * 1024 * 1024,
-      cleanupOutdatedCaches: true,
-      navigateFallbackDenylist: [/\/pdfjs\//],
     },
   })],
   build: { rolldownOptions: { output: { codeSplitting: { groups: [
